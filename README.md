@@ -27,7 +27,7 @@ Permanent deletion and emptying Trash are not offered. Changes such as replacing
 
 I wanted to use kDrive with an assistant without making a larger platform's storage service the default home for my files. kDrive is run by Infomaniak, a Swiss provider. Using an open connection standard lets the storage service and the assistant remain separate choices.
 
-That does not mean files remain private from an assistant you ask to read them. Their contents are shared with that assistant's service. This connector does not send them through an additional AI service, and it keeps the kDrive sign-in credential out of the conversation.
+When you ask an assistant to read a file, its contents are shared with that assistant's service. The connector keeps the kDrive sign-in credential out of the conversation. Ordinary file reading does not use another AI service. If you explicitly request text recognition for a scanned PDF, the selected page image is also sent to Cloudflare Workers AI for transcription.
 
 ## What to expect
 

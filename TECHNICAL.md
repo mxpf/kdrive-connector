@@ -91,10 +91,11 @@ separable instead of becoming one closed stack.
 
 Using this connector does not by itself create data sovereignty. A file's
 contents are shared with the AI host when the user explicitly asks the host to
-read or process that file. The connector does, however, avoid routing those
-contents through an additional AI service, keeps the kDrive credential out of
-the model, and limits every operation to the tools and permissions described
-below.
+read or process that file. Ordinary file reading does not route content through
+an additional AI service. Explicitly requested OCR is the exception: it sends
+the selected PDF page image to Cloudflare Workers AI for transcription. The
+connector keeps the kDrive credential out of the model and limits every
+operation to the tools and permissions described below.
 
 ## Included tools
 

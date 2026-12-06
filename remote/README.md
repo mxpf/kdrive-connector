@@ -8,7 +8,7 @@ MCP is the standard the assistant uses to reach those tools. A Cloudflare Worker
 
 The connector can find and read files, prepare changes for review, and carry out approved operations. kDrive credentials stay on the server rather than being pasted into a chat. Content you ask the assistant to read is still shared with that assistant.
 
-PDF reading can use embedded text or, when configured, OCR: recognising text from page images. Review important figures, punctuation and checkbox meanings against the original. A successful extraction does not guarantee an accurate transcription.
+PDF reading can use embedded text or, when configured, OCR: recognising text from page images. OCR is off unless requested for that read; requesting it sends the selected page image to Cloudflare Workers AI. Review important figures, punctuation and checkbox meanings against the original. A successful extraction does not guarantee an accurate transcription.
 
 Large transfers are limited by the hosting service as well as the connector. A configured 100 MiB size limit is not a promise that every file of that size will transfer reliably. The [direct local transfer guide](../docs/local-transfer.md) describes a separate route for larger files, including verification.
 
