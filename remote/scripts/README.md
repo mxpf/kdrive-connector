@@ -1,70 +1,19 @@
-# OCR predeployment validation
+# Checking PDF reading locally
 
-These scripts never deploy the connector. Production configuration remains
-unchanged. They use local workerd with a SQLite Durable Object and bundled WASM.
-They accept no kDrive access token or arbitrary document URL.
+These tools check how the hosted connector handles made-up PDF pages. The normal check runs on the computer doing the test. It needs no kDrive account, does not upload documents and does not publish a new connector.
 
-Install root and remote dependencies first. Fixture generation requires Python
-with ReportLab, Pillow, pypdf[crypto], and Poppler `pdftoppm` on PATH. Set
-`KDRIVE_TEST_PYTHON` if the required Python is not `python3`.
+The test pages include scans, rotations, small text, several languages, forms and password-protected examples. They let the maintainer inspect extraction, page preparation and error handling without using personal documents.
 
-## Local pipeline, resource diagnostics and faults
+## Understanding a result
 
-From the repository root:
+The default check uses a simulated AI response. It can test the surrounding process, but it cannot establish the accuracy of a live text-recognition service. Preparing a page for OCR is also different from successfully reading it.
 
-```sh
-node remote/scripts/validate-ocr-runtime.mjs --report /tmp/ocr-runtime-local.json
-```
+Check important words, amounts and checkbox meanings against the page image. Finding an expected phrase does not establish that every part of a document was read correctly.
 
-The script generates fabricated fixtures from committed code in a temporary
-directory, then removes them. All 15 pages are parsed/rendered; transcription is
-mocked and no AI calls are made. It verifies a real 45-second timeout, concurrent
-read rejection, sanitized simulated quota errors and recovery. The deadline
-test deliberately takes at least 45 seconds. Preparation has its own bounded
-120-second allowance, independent of the connector's PDF deadline.
+A separate live check can call the hosting provider's AI service. That requires explicit authorization and checks on the account's plan and permissions. Calls are limited; they are not automatically retried. Cancelling a request may still consume the provider's quota.
 
-Optional `--fixtures DIRECTORY` reuses the exact bytes from the recorded checkbox
-suite and rejects mismatching hashes. Newly generated encrypted PDFs normally
-have different hashes because encryption uses randomness; omit this option to
-generate a fresh suite safely.
+## Running the checks
 
-## Real binding
+The [technical reference](TECHNICAL.md) lists the local tools, commands, report format and limits for an authorized live check. It also explains why regenerating an encrypted fixture changes its file fingerprint.
 
-Only run after authorization for synthetic inference, with a verified Workers
-Free account and a Wrangler login having Account Read, User Read, Workers AI
-Write and Workers Scripts Write. The latter lets Wrangler establish its
-temporary development proxy; it is not permission to deploy the connector.
-
-```sh
-node remote/scripts/validate-ocr-runtime.mjs \
-  --report /tmp/ocr-binding-live.json \
-  --live --free-plan-verified --account ACCOUNT_ID
-
-node remote/scripts/validate-ocr-runtime.mjs \
-  --report /tmp/ocr-binding-cancellation.json \
-  --live --cancel-only --free-plan-verified --account ACCOUNT_ID
-```
-
-The first command makes at most four binding calls. The second makes one
-deliberately cancelled call and one recovery call. They stop on assertion
-failure, never retry automatically, and dispose development sessions. Cancelled
-inference may continue upstream and consume unreported quota. Credentials and
-proxy connection strings are never written to the evidence. The reports contain
-synthetic extracted content, usage and diagnostic memory samples.
-
-## Full bundle startup
-
-Create a **dry-run-only** bundle with Wrangler into a temporary output directory,
-then pass that directory to:
-
-```sh
-node remote/scripts/validate-bundle-startup.mjs \
-  /tmp/kdrive-dry-build /tmp/ocr-bundle-startup.json
-```
-
-This loads the full bundle, using only local bindings, verifies its size and
-reads public OAuth metadata locally with outbound network denied. Local ready
-time includes process setup and compilation; it does not measure Cloudflare's
-production startup CPU limit. Neither script certifies production CPU or peak
-native/WASM memory. Do not infer that ChatGPT has discovered or tested OCR from
-these results.
+Passing these checks does not certify a production deployment or prove that an assistant has discovered its tools.
