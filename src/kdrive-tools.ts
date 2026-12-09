@@ -28,6 +28,7 @@ import {
   operationalErrorFields,
 } from "./operational-logging.js";
 import { validateName } from "./safety.js";
+import { boundText, mirrorResult } from "./text-mirror.js";
 import { registerBinaryTools, type BinaryToolConfig } from "./binary-tools.js";
 import { registerPdfTools } from "./pdf-tools.js";
 import type { PdfOcrRuntime } from "./pdf-ocr.js";
@@ -240,15 +241,16 @@ function collectOpenLinks(value: unknown, links: OpenLink[] = []): OpenLink[] {
   return links;
 }
 
-// Text is a bounded human-facing view, never a second serialization of the payload.
-// Opaque prepare/undo handles remain only in structuredContent for the existing protocol.
+// Text = one-line summary + a bounded, compact mirror of the result (see text-mirror.ts).
+// Hosts such as claude.ai pass only the text block to the model, so the data, including
+// opaque prepare/undo handles, must be readable there. structuredContent stays canonical.
 function jsonContent(value: unknown, options: { materializeLinks?: boolean } = {}, operation = "") {
   const record = value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown> : { value };
   const summaries: Record<string, string> = {
     connection_status: "kDrive connection status retrieved.",
     get_file: "kDrive item details retrieved.",
-    read_file: `File read (${record.byteLength} bytes, ${record.encoding}). Contents are in structuredContent.`,
+    read_file: `File read (${record.byteLength} bytes, ${record.encoding}).`,
     digest_file: `SHA-256 digest computed (${record.byteLength} bytes).`,
     prepare_change: "Change prepared.",
     create_directory: "Folder created.",
@@ -262,8 +264,9 @@ function jsonContent(value: unknown, options: { materializeLinks?: boolean } = {
   const items = Array.isArray(record.items) ? record.items : undefined;
   const folder = operation === "list_directory" ? ` from ${JSON.stringify(record.folder)}` : "";
   const summary = items
-    ? `${items.length} ${operation === "search" ? "matching " : ""}${items.length === 1 ? "item" : "items"} returned${folder}.${record.hasMore ? " More results available." : ""} Details are in structuredContent.`
+    ? `${items.length} ${operation === "search" ? "matching " : ""}${items.length === 1 ? "item" : "items"} returned${folder}.${record.hasMore ? " More results available." : ""}`
     : summaries[operation] ?? "kDrive operation completed.";
+  const mirror = mirrorResult(record, operation);
   // Lists keep links in structuredContent/UI only. Singular results get one open link.
   const links = items ? [] : collectOpenLinks(value).slice(0, 1);
   const linkSection = links.length && !options.materializeLinks
@@ -271,7 +274,7 @@ function jsonContent(value: unknown, options: { materializeLinks?: boolean } = {
   return {
     structuredContent: record,
     content: [
-      { type: "text" as const, text: `${summary}${linkSection}` },
+      { type: "text" as const, text: boundText(`${summary}\n${mirror}${linkSection}`) },
       ...(options.materializeLinks ? links.map((link) => ({
         type: "resource_link" as const,
         uri: link.url,

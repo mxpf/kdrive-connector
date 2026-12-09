@@ -112,16 +112,22 @@ File-management tools accept paths such as `/Private/Projects/brief.docx`, rathe
 
 ## Result contract and duplicate audits
 
-`structuredContent` is the canonical machine-readable result. Text content is a
-short outcome with at most one open link; it does not repeat file contents,
-complete directory JSON, or a link appendix. Directory/search items, previews,
-pagination, and open URLs remain in structured data and the result UI. The panel
+`structuredContent` is the canonical machine-readable result. The text block
+starts with a one-line outcome and then carries a compact, bounded copy of the
+same data, because some hosts (claude.ai, for example) pass only the text block
+to the model. Listings and searches become one line per item (path, type, size,
+modified date, short preview) plus the pagination cursor; text file reads
+include the file text; PDF reads include the extracted pages; other results,
+including digests and the internal operation and undo tokens, become compact
+JSON without open links. The copy is capped at 200,000 characters
+(`src/text-mirror.ts`) and says so when truncated. Open URLs for every item
+remain in structured data and the result UI, never in the text copy. The panel
 shows five compact rows initially and a shared folder once. Expand a filename
 for its full path and preview, or choose Show more for remaining returned items.
 Long expanded lists scroll within the panel. No results are filtered by filename.
 Callers needing links for every item can render those URLs when requested.
-Base64 reads retain their explicit attachment resource link. Text-only clients
-must consume structured results to obtain complete data.
+Base64 reads retain their explicit attachment resource link; their bytes are not
+repeated in the text copy.
 
 For a folder inventory, pass its path as `directoryPath` to `kdrive_list_directory`.
 Omitting it requests the root. Unknown arguments produce an error. The summary
