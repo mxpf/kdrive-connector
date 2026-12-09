@@ -5,6 +5,7 @@ import { extractPdf, PDF_LIMITS, PdfReadError, validatePdfOptions, type PdfReadO
 import { BinaryTransferError } from "./binary-transport.js";
 import { runPdfOcr, type PdfOcrRuntime } from "./pdf-ocr.js";
 import { PdfReadJobs, type PdfJobOptions } from "./pdf-jobs.js";
+import { boundText } from "./text-mirror.js";
 
 // One extraction per isolate bounds aggregate buffering; never queue passwords
 // or document bytes in durable storage. Other connector tools remain available.
@@ -66,10 +67,10 @@ export function registerPdfTools(server: Pick<McpServer, "registerTool">, client
   const jobs = ocrRuntime && jobOptions ? new PdfReadJobs(jobOptions) : undefined;
   const reply = (outcome: Awaited<ReturnType<PdfReadJobs["get"]>>) => {
     if (outcome.status === "complete") return { structuredContent: outcome.result,
-      content: [{ type: "text" as const, text: "PDF OCR completed. Text, integrity and extraction limitations are in structuredContent." }] };
+      content: [{ type: "text" as const, text: boundText(`PDF OCR completed.\n${JSON.stringify(outcome.result)}`) }] };
     return { isError: outcome.status === "failed", structuredContent: outcome,
       content: [{ type: "text" as const, text: outcome.status === "pending"
-        ? "OCR is still running. Call kdrive_get_pdf_ocr_result with this jobId until complete or failed. Do not repeat kdrive_read_pdf."
+        ? `OCR is still running. Call kdrive_get_pdf_ocr_result with this jobId until complete or failed. Do not repeat kdrive_read_pdf.\n${JSON.stringify(outcome)}`
         : outcome.message }] };
   };
   if (jobs) server.registerTool("kdrive_get_pdf_ocr_result", {
@@ -103,7 +104,7 @@ export function registerPdfTools(server: Pick<McpServer, "registerTool">, client
         return reply(await jobs.start((signal, onPhase) => readKDrivePdf(client, driveId, input, ocrRuntime, { signal, onPhase })));
       }
       const result = await readKDrivePdf(client, driveId, input, ocrRuntime);
-      return { structuredContent: result, content: [{ type: "text" as const, text: `PDF pages ${result.startPage}–${result.endPage} of ${result.totalPages} read. Text and extraction limitations are in structuredContent.${result.hasMore ? " More pages remain." : ""}` }] };
+      return { structuredContent: result, content: [{ type: "text" as const, text: boundText(`PDF pages ${result.startPage}–${result.endPage} of ${result.totalPages} read.${result.hasMore ? " More pages remain." : ""}\n${JSON.stringify(result)}`) }] };
     } catch (error) {
       const safe = error instanceof PdfReadError ? error : new PdfReadError("PDF_READ_FAILED", "Unable to read the PDF.");
       const result = { error_code: safe.code, message: safe.message, ...(safe.phase ? { phase: safe.phase } : {}) };

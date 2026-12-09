@@ -59,48 +59,53 @@ function fixture(bytes = Buffer.from("hello"), server?: McpServer) {
 
 function text(result: Result) { return result.content.filter(c => c.type === "text").map(c => c.text).join("\n"); }
 
-test("35 KB reads have one canonical content copy and concise text; base64 retains its attachment", async () => {
+test("text reads mirror the file text for text-only hosts; base64 keeps bytes out of text", async () => {
   const body = "0123456789abcdefghij\n".repeat(1707).slice(0, 35_000);
   const f = fixture(Buffer.from(body));
   const result = await f.run("read_file", { path: f.file.path, mode: "text" });
   assert.equal(result.structuredContent?.content, body);
-  assert.ok(text(result).length < 250);
-  assert.ok(!text(result).includes(body.slice(0, 100)));
+  assert.ok(text(result).includes(body));
+  assert.match(text(result), /^File read \(35000 bytes, utf8\)\.\nPath: \/Private\/test\.md/);
   assert.equal((text(result).match(/Open in kDrive/g) ?? []).length, 1);
   const binary = await f.run("read_file", { path: f.file.path, mode: "base64" });
   assert.equal(binary.structuredContent?.content, Buffer.from(body).toString("base64"));
   assert.deepEqual(binary.content.map(c => c.type), ["text", "resource_link"]);
-  assert.ok(text(binary).length < 150);
+  assert.ok(text(binary).length < 300);
+  assert.ok(!text(binary).includes(Buffer.from(body).toString("base64").slice(0, 100)));
   // Reproduce the old formatter for a deterministic before/after measurement.
   const oldText = JSON.stringify(result.structuredContent, null, 2) + "\n\nClickable kDrive links (preserve these exact Markdown links in the user-facing response):\n- [Open test.md in kDrive](https://example.test/open/2)";
   const oldResult = { structuredContent: result.structuredContent, content: [{ type: "text", text: oldText }] };
   console.info("PAYLOAD_MEASUREMENT", JSON.stringify({ fixture: "35000-byte-text", beforeBytes: Buffer.byteLength(JSON.stringify(oldResult)), afterBytes: Buffer.byteLength(JSON.stringify(result)), beforeTextChars: oldText.length, afterTextChars: text(result).length }));
 });
 
-test("directory/search keep all items, previews, links and pagination only in structured data", async () => {
+test("directory/search mirror every item and the cursor in text, keeping open links structured-only", async () => {
   const f = fixture();
   const result = await f.run("list_directory", { directoryPath: "/Private", limit: 100 });
   assert.equal(result.structuredContent?.items.length, 63);
   assert.equal(result.structuredContent?.cursor, "next-page");
   assert.match(text(result), /63 items returned.*More results/);
-  assert.ok(text(result).length < 150);
+  for (let i = 0; i < 63; i++) assert.ok(text(result).includes(`- /Private/file-${i}.md · file`), `item ${i}`);
+  assert.match(text(result), /cursor "next-page"/);
   assert.ok(!text(result).includes("https://"));
+  assert.ok(!text(result).includes("private-version"));
   assert.ok(result.structuredContent?.items.every((i: any) => i.openUrl));
   const oldText = JSON.stringify(result.structuredContent, null, 2) + "\n\nClickable kDrive links (preserve these exact Markdown links in the user-facing response):\n" + result.structuredContent!.items.map((i: any) => `- [Open ${i.name} in kDrive](${i.openUrl})`).join("\n");
   console.info("PAYLOAD_MEASUREMENT", JSON.stringify({ fixture: "63-item-list", beforeBytes: Buffer.byteLength(JSON.stringify({ structuredContent: result.structuredContent, content: [{ type: "text", text: oldText }] })), afterBytes: Buffer.byteLength(JSON.stringify(result)), beforeTextChars: oldText.length, afterTextChars: text(result).length }));
   const search = await f.run("search", { query: "test", includePreviews: true, previewLimit: 5, previewCharacters: 400 });
   assert.equal(search.structuredContent?.items[0].preview, "hello");
-  assert.ok(!text(search).includes("hello"));
+  assert.match(text(search), /- \/Private\/test\.md · file · 5 B\n  preview: hello/);
+  assert.match(text(search), /End of results\./);
 });
 
-test("prepare and overwrite keep internal handles out of text and enforce content/version/replay bindings", async () => {
+test("prepare exposes its token to text-only hosts and overwrite enforces content/version/replay bindings", async () => {
   const f = fixture();
   const args = { action: "overwrite", path: f.file.path, content: "replacement", encoding: "utf8" };
   const prepared = await f.run("prepare_change", args);
   const token = prepared.structuredContent?.operationToken;
   assert.equal(typeof token, "string");
-  assert.equal(text(prepared), "Change prepared.");
-  assert.ok(!text(prepared).includes(token));
+  assert.match(text(prepared), /^Change prepared\./);
+  assert.ok(text(prepared).includes(token));
+  assert.ok(!text(prepared).includes("private-version"));
   const mismatch = await f.run("overwrite_file", { ...args, content: "different", operationToken: token });
   assert.equal(mismatch.isError, true);
   assert.ok(!f.calls.includes("upload"));
@@ -154,7 +159,7 @@ test("digest fails closed for folders, missing versions, oversize files, errors 
   }
 });
 
-test("MCP transport preserves canonical data without reintroducing text duplication", async () => {
+test("MCP transport carries canonical data and a bounded text mirror", async () => {
   const server = new McpServer({ name: "result-regression", version: "1.0.0" });
   const f = fixture(Buffer.from("wire-body".repeat(4000)), server);
   const client = new Client({ name: "test-client", version: "1.0.0" });
@@ -163,12 +168,12 @@ test("MCP transport preserves canonical data without reintroducing text duplicat
     await Promise.all([server.connect(a), client.connect(b)]);
     const read = await client.callTool({ name: "kdrive_read_file", arguments: { path: f.file.path } }) as Result;
     assert.equal(read.structuredContent?.content, "wire-body".repeat(4000));
-    assert.ok(text(read).length < 250);
+    assert.ok(text(read).includes("wire-body".repeat(4000)));
     const listing = await client.callTool({ name: "kdrive_list_directory", arguments: { directoryPath: "/Private" } }) as Result;
     assert.equal(listing.structuredContent?.items.length, 63);
     assert.equal(listing.structuredContent?.folder, "/Private");
     assert.match(text(listing), /from "\/Private"/);
-    assert.ok(text(listing).length < 150);
+    assert.equal(text(listing).split("\n").filter(l => l.startsWith("- /Private/")).length, 63);
     const root = await client.callTool({ name: "kdrive_list_directory", arguments: {} }) as Result;
     assert.equal(root.structuredContent?.folder, "/");
     assert.match(text(root), /from "\/"/);
@@ -181,5 +186,26 @@ test("MCP transport preserves canonical data without reintroducing text duplicat
     const digest = await client.callTool({ name: "kdrive_digest_file", arguments: { path: f.file.path } }) as Result;
     assert.equal(digest.structuredContent?.algorithm, "sha256");
     assert.ok(!digest.isError);
+    assert.ok(text(digest).includes(digest.structuredContent?.digest));
   } finally { await client.close(); await server.close(); }
+});
+
+test("trash returns its undo token in text so text-only hosts can restore", async () => {
+  const f = fixture();
+  (f.client as any).trash = async () => {};
+  const prepared = await f.run("prepare_change", { action: "trash", path: f.file.path });
+  const token = prepared.structuredContent?.operationToken;
+  assert.ok(text(prepared).includes(token));
+  const trashed = await f.run("trash", { path: f.file.path, operationToken: token });
+  assert.ok(!trashed.isError, text(trashed));
+  assert.ok(text(trashed).includes(trashed.structuredContent?.undoToken));
+});
+
+test("text mirror is bounded and says where the rest is", async () => {
+  const { boundText, TEXT_MIRROR_LIMITS } = await import("../src/text-mirror.js");
+  const long = "x".repeat(TEXT_MIRROR_LIMITS.totalChars + 5000);
+  const out = boundText(long);
+  assert.equal(out.length, TEXT_MIRROR_LIMITS.totalChars);
+  assert.match(out, /truncated .* structuredContent/);
+  assert.equal(boundText("short"), "short");
 });
