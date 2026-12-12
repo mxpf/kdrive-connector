@@ -373,7 +373,27 @@ async function resultAfterMutation(client: KDriveClient, config: KDriveToolConfi
 }
 
 function contentBytes(content: string, encoding: "utf8" | "base64"): Uint8Array {
-  return new Uint8Array(Buffer.from(content, encoding === "base64" ? "base64" : "utf8"));
+  if (encoding === "utf8") return new TextEncoder().encode(content);
+  // Buffer silently ignores bad characters and truncates at misplaced padding.
+  // Accept both alphabets, with optional padding and ASCII line wrapping.
+  const compact = content.replace(/[ \t\r\n]/g, "");
+  const urlSafe = /[-_]/.test(compact);
+  const bytes = Buffer.from(compact, "base64");
+  const standard = bytes.toString("base64");
+  const canonical = urlSafe ? standard.replace(/\+/g, "-").replace(/\//g, "_") : standard;
+  if ((content && !compact) || (compact !== canonical && compact !== canonical.replace(/=+$/, ""))) {
+    throw new Error("Invalid base64 content. Re-encode the original bytes before retrying.");
+  }
+  return new Uint8Array(bytes);
+}
+
+function decodeText(bytes: Uint8Array): string {
+  try {
+    // Preserve an initial BOM for round trips. Never silently replace invalid bytes.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("This file is not valid UTF-8. Export its original bytes and confirm the encoding before editing.");
+  }
 }
 
 function assertUploadSize(bytes: Uint8Array, maxUploadBytes: number): void {
@@ -405,7 +425,7 @@ async function previewFile(
       file,
       maxBytes: config.maxReadBytes,
     });
-    const text = new TextDecoder().decode(result.bytes).replace(/\0/g, "").trim();
+    const text = decodeText(result.bytes).replace(/\0/g, "").trim();
     if (!text) return { preview: metadataPreview, previewTruncated: false };
     return {
       preview: text.slice(0, characters),
@@ -728,7 +748,7 @@ export function registerKDriveTools(
         byteLength: result.bytes.byteLength,
         encoding: mode === "text" ? "utf8" : "base64",
         ...(mode === "text" && "textSource" in result ? { textSource: result.textSource } : {}),
-        content: mode === "text" ? new TextDecoder().decode(result.bytes) : Buffer.from(result.bytes).toString("base64"),
+        content: mode === "text" ? decodeText(result.bytes) : Buffer.from(result.bytes).toString("base64"),
       };
     }, { materializeLinks: mode === "base64" }),
   );

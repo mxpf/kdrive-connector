@@ -77,6 +77,54 @@ test("35 KB reads have one canonical content copy and concise text; base64 retai
   console.info("PAYLOAD_MEASUREMENT", JSON.stringify({ fixture: "35000-byte-text", beforeBytes: Buffer.byteLength(JSON.stringify(oldResult)), afterBytes: Buffer.byteLength(JSON.stringify(result)), beforeTextChars: oldText.length, afterTextChars: text(result).length }));
 });
 
+test("text reads reject damaged UTF-8 and leave original bytes available", async () => {
+  for (const bytes of [Buffer.from([0x63, 0x61, 0x66, 0xe9]), Buffer.from([0xe2, 0x82])]) {
+    const f = fixture(bytes);
+    const result = await f.run("read_file", { path: f.file.path, mode: "text" });
+    assert.equal(result.isError, true);
+    assert.match(text(result), /UTF-8/);
+    assert.equal(result.structuredContent?.content, undefined);
+    const search = await f.run("search", { query: "test", includePreviews: true, previewLimit: 1, previewCharacters: 50 });
+    assert.doesNotMatch(search.structuredContent?.items[0].preview, /\uFFFD/);
+    const original = await f.run("read_file", { path: f.file.path, mode: "base64" });
+    assert.equal(original.structuredContent?.content, bytes.toString("base64"));
+  }
+});
+
+test("valid UTF-8 preserves accents, combining marks, BOM and line endings", async () => {
+  const body = "\ufeffcafé\r\ncafe\u0301 Ātmabodha आत्मा \uFFFD\n";
+  const f = fixture(Buffer.from(body));
+  const result = await f.run("read_file", { path: f.file.path, mode: "text" });
+  assert.equal(result.structuredContent?.content, body);
+});
+
+test("invalid base64 cannot upload or prepare an overwrite", async () => {
+  for (const content of ["%%%", "Z", "QQ=", "QR==", "QQ==junk", "QQ===", "AA+_", "YWJj!", "   "]) {
+    const f = fixture();
+    const args = { path: f.file.path, content, encoding: "base64" };
+    const upload = await f.run("upload_file", args);
+    assert.equal(upload.isError, true);
+    assert.equal(f.calls.includes("upload"), false);
+    const prepare = await f.run("prepare_change", { ...args, action: "overwrite" });
+    assert.equal(prepare.isError, true);
+    assert.match(text(prepare), /base64/i);
+  }
+});
+
+test("equivalent padded, wrapped and URL-safe base64 preserve identical bytes", async () => {
+  for (const content of ["+/8=", "+/8", "+/\r\n8=", "-_8", "-_8="]) {
+    const f = fixture();
+    const args = { path: f.file.path, action: "overwrite", content, encoding: "base64" };
+    const prepared = await f.run("prepare_change", args);
+    assert.ok(!prepared.isError);
+    const written = await f.run("overwrite_file", {
+      ...args, content: "+/8=", operationToken: prepared.structuredContent?.operationToken,
+    });
+    assert.ok(!written.isError);
+    assert.ok(f.calls.includes("upload"));
+  }
+});
+
 test("directory/search keep all items, previews, links and pagination only in structured data", async () => {
   const f = fixture();
   const result = await f.run("list_directory", { directoryPath: "/Private", limit: 100 });
