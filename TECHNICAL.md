@@ -102,7 +102,9 @@ operation to the tools and permissions described below.
 - Check the selected drive connection
 - Browse folders and retrieve file details by natural path
 - Search filenames and supported document content with short previews and an inline result card containing private Open in kDrive buttons
-- Read files as converted text or base64
+- For folder searches include `dir` in `types`. The connector filters each page locally. Follow the cursor while `hasMore` is true, even when no items on the current page match.
+- Read files as UTF-8 text or base64. Invalid UTF-8 stops a text read. Preserve the original bytes and confirm the encoding before editing a legacy file.
+- Inline base64 writes accept standard or URL-safe encoding, optional padding and line wrapping. Invalid input stops the operation before upload.
 - Compute SHA-256 digests of original file bytes by path for duplicate audits
 - Create folders and upload new files without overwriting existing names
 - Rename, move, overwrite, and trash items through one normal host approval
