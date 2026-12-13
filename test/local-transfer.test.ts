@@ -1,7 +1,8 @@
+import { assertPrivateFile } from "./private-file.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, writeFile, readFile, rm, stat, symlink, open, readdir } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, symlink, open, readdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -99,8 +100,7 @@ test("download returns a private local file with Unicode name, correct size and 
   const result = await downloadLocalFile(h.client, 42, "/Private/Unicode — 文件.zip", { ...options(), expectedSha256: sha(bytes) });
   t.after(() => rm(path.dirname(result.local_path), { recursive: true, force: true }));
   assert.deepEqual(await readFile(result.local_path), bytes);
-  assert.equal((await stat(result.local_path)).mode & 0o777, 0o600);
-  assert.equal((await stat(path.dirname(result.local_path))).mode & 0o777, 0o700);
+  await assertPrivateFile(result.local_path);
   assert.equal(result.checksum_matched, true);
 });
 

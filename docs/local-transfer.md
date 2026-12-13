@@ -69,7 +69,12 @@ committed destination after a failed check. Keep originals until verification.
 npm run transfer -- download --path "/Private/00 Inbox/file.zip" --sha256 "<known-sha256>"
 ```
 
-This produces a mode-0600 file inside a private mode-0700 temporary directory.
+On Linux and macOS, downloads use mode 0600 inside a private mode 0700 directory.
+On Windows, local transfers use built-in Windows PowerShell and a filesystem
+that supports Windows access control lists (ACLs). New transfer directories
+grant only the current user full control. Files inherit that grant. The
+connector checks the directory before use and refuses an unsafe receipt
+folder without changing its permissions. Keep existing receipts for recovery.
 Only a completed size/version-checked file is returned as `local_path`. The hash
 is computed incrementally. `checksum_matched:true` means a supplied expected
 hash matched; otherwise the hash is newly computed, not independently attested.
@@ -126,7 +131,7 @@ contents.
 
 ## Saved receipts and interrupted transfers
 
-Every CLI upload creates a mode-0600 JSON receipt in a private directory:
+Every CLI upload creates a private JSON receipt with the same platform protections as downloads:
 `$XDG_STATE_HOME/kdrive-connector/transfers`, or
 `~/.local/state/kdrive-connector/transfers` when that variable is unset. Receipts
 contain the requested destination, drive/file identity, source size and checksum,
@@ -134,7 +139,7 @@ state, and timestamps. They contain no credential, signed URL, or file bytes.
 Treat them as private metadata. They remain until the owner removes them.
 
 The CLI persists size and checksum **before** attempting an upload, and records
-commit and verification outcomes using atomic file replacement. A failed disk
+commit and verification outcomes using atomic file replacement. The CLI flushes the temporary file before replacement and then flushes the directory on Unix or the installed file on Windows. A failed disk
 write before uploading prevents the upload. A persistence failure after uploading
 can leave a conservative earlier state; inspect and verify rather than re-upload.
 

@@ -1,6 +1,7 @@
+import { assertPrivateFile } from "./private-file.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, writeFile, readFile, rm, stat, readdir } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, readdir, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { createHash } from "node:crypto";
@@ -41,8 +42,7 @@ test("upload persists a private receipt before mutation and after verification",
   };
   const result = await uploadWithReceipt(f.client, 1, f.source, f.item.path, f.options, f.journal);
   assert.equal((await readReceipt(result.receipt_path)).state, "verified");
-  assert.equal((await stat(result.receipt_path)).mode & 0o777, 0o600);
-  assert.equal((await stat(f.journal)).mode & 0o777, 0o700);
+  await assertPrivateFile(result.receipt_path);
   assert.equal(f.uploads(), 1);
 });
 
@@ -129,10 +129,32 @@ test("progress is throttled, includes stage completion, and rejects arbitrary la
 
 test("unsafe journal permissions stop uploads before provider mutation", async t => {
   const f = await fixture(t);
-  const { mkdir } = await import("node:fs/promises");
   await mkdir(f.journal, { mode: 0o755 });
   await assert.rejects(uploadWithReceipt(f.client, 1, f.source, f.item.path, f.options, f.journal), { code: "PRIVATE_RECEIPT_DIRECTORY_REQUIRED" });
   assert.equal(f.uploads(), 0);
+});
+
+test("a linked journal is refused even when its target is private", async t => {
+  const f = await fixture(t);
+  const target = path.join(f.dir, "résumé [1]");
+  const original = await newReceipt(1, f.item.path, target);
+  await symlink(target, f.journal, process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(uploadWithReceipt(f.client, 1, f.source, f.item.path, f.options, f.journal),
+    { code: "PRIVATE_RECEIPT_DIRECTORY_REQUIRED" });
+  assert.equal(f.uploads(), 0);
+  assert.deepEqual(await readdir(target), [path.basename(original.filename)]);
+});
+
+test("an unsafe receipt location cannot replace an existing file", async t => {
+  const f = await fixture(t);
+  const shared = path.join(f.dir, "shared");
+  await mkdir(shared, { mode: 0o755 });
+  const filename = path.join(shared, "original.json");
+  await writeFile(filename, "original");
+  const { receipt } = await newReceipt(1, f.item.path, f.journal);
+  await assert.rejects(saveReceipt(filename, receipt), { code: "PRIVATE_RECEIPT_DIRECTORY_REQUIRED" });
+  assert.equal(await readFile(filename, "utf8"), "original");
+  assert.deepEqual(await readdir(shared), ["original.json"]);
 });
 
 test("receipt parsing rejects malformed data and strips unknown fields", async t => {

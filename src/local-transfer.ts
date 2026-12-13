@@ -1,5 +1,6 @@
+import { privateTemporaryDirectory } from "./private-directory.js";
 import { constants, createReadStream, createWriteStream } from "node:fs";
-import { lstat, mkdtemp, open, rm, rename } from "node:fs/promises";
+import { lstat, open, rm, rename } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -90,7 +91,7 @@ async function snapshot(source: string, directory: string, options: LocalTransfe
 /** Check a source against a manifest without contacting kDrive. */
 export async function inspectLocalSource(source: string, options: LocalTransferOptions) {
   validateExpectations(options);
-  const directory = await mkdtemp(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-preview-"));
+  const directory = await privateTemporaryDirectory(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-preview-"));
   try { const copy = await snapshot(source, directory, options); return { size_bytes: copy.size, sha256: copy.sha256 }; }
   finally { await rm(directory, { recursive: true, force: true }); }
 }
@@ -119,7 +120,7 @@ export async function uploadLocalFile(client: TransferClient, driveId: number, s
   validateExpectations(options);
   const normalized = remotePath(destination);
   const { parentPath, name } = splitKDrivePath(normalized);
-  const directory = await mkdtemp(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-upload-"));
+  const directory = await privateTemporaryDirectory(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-upload-"));
   try {
     const copy = await snapshot(source, directory, options);
     await options.onSnapshot?.({ size_bytes: copy.size, sha256: copy.sha256 });
@@ -154,7 +155,7 @@ export async function downloadLocalFile(client: TransferClient, driveId: number,
   const normalized = remotePath(source);
   const pinned = await client.resolveBinaryVersion(driveId, normalized, options.signal);
   checkSize(pinned.file.size!);
-  const directory = await mkdtemp(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-download-"));
+  const directory = await privateTemporaryDirectory(path.join(options.temporaryRoot ?? os.tmpdir(), "kdrive-download-"));
   try {
     const response = await client.downloadVersionStream(driveId, pinned.file.id, pinned.versionId, options.signal);
     if (!response.ok || !response.body) { await response.body?.cancel(); throw new LocalTransferError("DOWNLOAD_FAILED"); }
