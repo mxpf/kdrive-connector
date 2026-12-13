@@ -1,5 +1,5 @@
 import { constants, createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, open, rm, rename } from "node:fs/promises";
+import { lstat, mkdtemp, open, rm, rename } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -57,10 +57,14 @@ export function remotePath(value: string) {
 /** Private immutable source snapshot: never upload a file that changes beneath us. */
 async function snapshot(source: string, directory: string, options: LocalTransferOptions) {
   if (!path.isAbsolute(source)) throw new LocalTransferError("ABSOLUTE_LOCAL_PATH_REQUIRED");
+  // Windows does not provide O_NOFOLLOW. Check the entry and bind it to the opened file.
+  const entry = await lstat(source, { bigint: true });
+  if (!entry.isFile()) throw new LocalTransferError("REGULAR_FILE_REQUIRED");
   const handle = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const before = await handle.stat({ bigint: true });
     if (!before.isFile()) throw new LocalTransferError("REGULAR_FILE_REQUIRED");
+    if (entry.dev !== before.dev || entry.ino !== before.ino) throw new LocalTransferError("SOURCE_CHANGED");
     checkSize(Number(before.size));
     options.onProgress?.({ stage: "preparing", bytes: 0, total: Number(before.size) });
     const sha = createHash("sha256");

@@ -66,7 +66,7 @@ test("bad expected checksums, sizes and symlinks fail before uploading", async t
     await assert.rejects(uploadLocalFile(h.client, 42, source, "/Private/a.zip", { ...options(), ...extra }));
   }
   const link = path.join(directory, "link"); await symlink(source, link);
-  await assert.rejects(uploadLocalFile(h.client, 42, link, "/Private/a.zip", options()));
+  await assert.rejects(uploadLocalFile(h.client, 42, link, "/Private/a.zip", options()), { code: "REGULAR_FILE_REQUIRED" });
   assert.equal(h.counts().uploads, 0);
 });
 
