@@ -2,7 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { isJSONRPCErrorResponse, isJSONRPCResultResponse, type JSONRPCMessage, type RequestId } from "@modelcontextprotocol/sdk/types.js";
 import type { TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
 
-// SDK 1.29.0 leaves completed JSON response resolvers in _streamMapping, and
+// SDK 1.32.2 leaves completed JSON response resolvers in _streamMapping, and
 // close() deletes pending resolvers without settling their HTTP responses.
 // Keep the workaround isolated to this pinned version and regression-test it.
 // https://github.com/modelcontextprotocol/typescript-sdk/issues/2559

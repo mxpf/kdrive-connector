@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, open, rename, rm, readFile, lstat } from "node:fs/promises";
+import { privateJournalDirectory } from "./private-directory.js";
+import { open, rename, rm, readFile, lstat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { LocalTransferError, LOCAL_MAX_BYTES, remotePath } from "./local-transfer.js";
@@ -21,25 +22,37 @@ export function journalDirectory() {
   return path.join(process.env.XDG_STATE_HOME ?? path.join(os.homedir(), ".local", "state"), "kdrive-connector", "transfers");
 }
 
+async function requireJournal(directory: string, create = false) {
+  try { await privateJournalDirectory(directory, create); }
+  catch { throw new LocalTransferError("PRIVATE_RECEIPT_DIRECTORY_REQUIRED"); }
+}
+
 export async function saveReceipt(filename: string, receipt: TransferReceipt) {
+  await requireJournal(path.dirname(filename));
+  await replaceReceipt(filename, receipt);
+}
+
+async function replaceReceipt(filename: string, receipt: TransferReceipt) {
   const temporary = `${filename}.${randomUUID()}.tmp`;
   try {
     const handle = await open(temporary, "wx", 0o600);
     try { await handle.writeFile(JSON.stringify(receipt, null, 2) + "\n"); await handle.sync(); }
     finally { await handle.close(); }
     await rename(temporary, filename);
-    const directory = await open(path.dirname(filename), "r");
-    try { await directory.sync(); } finally { await directory.close(); }
+    // Windows cannot open a directory for fsync. Flush the installed file
+    // again after the atomic rename, in addition to syncing its temporary copy.
+    const target = process.platform === "win32"
+      ? await open(filename, "r+")
+      : await open(path.dirname(filename), "r");
+    try { await target.sync(); } finally { await target.close(); }
   } finally { await rm(temporary, { force: true }); }
 }
 
 export async function newReceipt(driveId: number, destination: string, directory = journalDirectory()) {
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const info = await lstat(directory);
-  if (!info.isDirectory() || (info.mode & 0o077) !== 0) throw new LocalTransferError("PRIVATE_RECEIPT_DIRECTORY_REQUIRED");
+  await requireJournal(directory, true);
   const receipt: TransferReceipt = { format: 1, id: randomUUID(), drive_id: driveId, path: remotePath(destination), state: "preparing", updated_at: new Date().toISOString() };
   const filename = path.join(directory, `${receipt.id}.json`);
-  await saveReceipt(filename, receipt);
+  await replaceReceipt(filename, receipt);
   return { filename, receipt };
 }
 

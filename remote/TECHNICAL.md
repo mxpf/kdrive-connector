@@ -52,6 +52,10 @@ an MCP error result; initialization returns HTTP 503 with `Retry-After`.
 Reconnecting cannot replenish a daily quota. See the
 [incident and release evidence](../docs/evidence/work-mode-quota-2026-10-19.md).
 
+## Testing dependency updates
+
+Run `npm ci`, `npm run type-check`, `npm test`, `npm run test:http` and `npm audit` in this folder. Keep the Workers test pool and Miniflare compatible. The current pool imports `getNodeCompat`, which Miniflare 5.20261208.1 no longer exports. The existing Miniflare version uses patched overrides for undici, ws and sharp. The pool uses the same patched Zod range as the connector. Recheck these overrides with the next pool update.
+
 ## JSON session cleanup and RPC lifetimes
 
 Deployed capability `2026-10-19.4` uses byte values across the internal RPC

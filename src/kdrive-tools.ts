@@ -377,7 +377,31 @@ async function resultAfterMutation(client: KDriveClient, config: KDriveToolConfi
 }
 
 function contentBytes(content: string, encoding: "utf8" | "base64"): Uint8Array {
-  return new Uint8Array(Buffer.from(content, encoding === "base64" ? "base64" : "utf8"));
+  if (encoding === "utf8") {
+    // TextEncoder replaces unpaired surrogates with U+FFFD, losing the original input.
+    if (/[\uD800-\uDFFF]/u.test(content)) throw new Error("Invalid Unicode in file content.");
+    return new TextEncoder().encode(content);
+  }
+  // Buffer silently ignores bad characters and truncates at misplaced padding.
+  // Accept both alphabets, with optional padding and ASCII line wrapping.
+  const compact = content.replace(/[ \t\r\n]/g, "");
+  const urlSafe = /[-_]/.test(compact);
+  const bytes = Buffer.from(compact, "base64");
+  const standard = bytes.toString("base64");
+  const canonical = urlSafe ? standard.replace(/\+/g, "-").replace(/\//g, "_") : standard;
+  if ((content && !compact) || (compact !== canonical && compact !== canonical.replace(/=+$/, ""))) {
+    throw new Error("Invalid base64 content. Re-encode the original bytes before retrying.");
+  }
+  return new Uint8Array(bytes);
+}
+
+function decodeText(bytes: Uint8Array): string {
+  try {
+    // Preserve an initial BOM for round trips. Never silently replace invalid bytes.
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new Error("This file is not valid UTF-8. Export its original bytes and confirm the encoding before editing.");
+  }
 }
 
 function assertUploadSize(bytes: Uint8Array, maxUploadBytes: number): void {
@@ -409,7 +433,7 @@ async function previewFile(
       file,
       maxBytes: config.maxReadBytes,
     });
-    const text = new TextDecoder().decode(result.bytes).replace(/\0/g, "").trim();
+    const text = decodeText(result.bytes).replace(/\0/g, "").trim();
     if (!text) return { preview: metadataPreview, previewTruncated: false };
     return {
       preview: text.slice(0, characters),
@@ -624,7 +648,9 @@ export function registerKDriveTools(
         query: z.string().min(3).max(500),
         directoryPath: kdrivePath.optional(),
         queryScope: z.enum(["all", "content", "filename"]).default("all"),
-        types: z.array(fileType).max(20).optional(),
+        types: z.array(fileType).max(20).optional().describe(
+          "Searches including dir filter each page locally. Follow the cursor while hasMore is true, even on an empty page.",
+        ),
         includePreviews: z.boolean().default(true),
         previewCharacters: z.number().int().min(100).max(2000).default(400),
         previewLimit: z.number().int().min(1).max(10).default(5),
@@ -736,7 +762,7 @@ export function registerKDriveTools(
         byteLength: result.bytes.byteLength,
         encoding: mode === "text" ? "utf8" : "base64",
         ...(mode === "text" && "textSource" in result ? { textSource: result.textSource } : {}),
-        content: mode === "text" ? new TextDecoder().decode(result.bytes) : Buffer.from(result.bytes).toString("base64"),
+        content: mode === "text" ? decodeText(result.bytes) : Buffer.from(result.bytes).toString("base64"),
       };
     }, { materializeLinks: mode === "base64" }),
   );

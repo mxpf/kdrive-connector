@@ -1,6 +1,7 @@
+import { privateTemporaryDirectory } from "./private-directory.js";
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdtemp, rename, rm } from "node:fs/promises";
+import { rename, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -23,7 +24,7 @@ export async function materializeBinaryReference(ref: BinaryExportReference, opt
   }
   if (!Number.isFinite(Date.parse(ref.expires_at)) || Date.parse(ref.expires_at) <= Date.now()) throw new BinaryDownloadError("REFERENCE_INVALID_OR_EXPIRED");
   const signal = options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(BINARY_TIMEOUT_MS)]) : AbortSignal.timeout(BINARY_TIMEOUT_MS);
-  const directory = await mkdtemp(join(options.directory ?? tmpdir(), "kdrive-download-"));
+  const directory = await privateTemporaryDirectory(join(options.directory ?? tmpdir(), "kdrive-download-"));
   const partial = join(directory, ".partial");
   const target = join(directory, ref.file_name);
   let traceId: string | null = null;

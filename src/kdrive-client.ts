@@ -347,21 +347,28 @@ export class KDriveClient {
       types?: string[];
     } = {},
   ): Promise<CursorPage<KDriveFile>> {
+    // Folder results carry type "dir", but the search endpoint rejects that filter.
+    // Filter a single provider page before previews and preserve its continuation.
+    const localTypes = options.types?.includes("dir") ? new Set(options.types) : undefined;
     const response = await this.jsonRequest<KDriveFile[]>(`/3/drive/${driveId}/files/search`, {
       query: {
         query,
         query_scope: options.queryScope ?? "all",
         directory_id: options.directoryId,
         depth: "unlimited",
-        types: options.types,
+        types: localTypes ? undefined : options.types,
         cursor: options.cursor,
         limit: Math.min(Math.max(options.limit ?? 50, 5), 1000),
         with: "path,etag,capabilities",
       },
       diagnostics: { operation: "search" },
     });
+    const data = response.data ?? [];
     return {
-      data: response.data ?? [],
+      data: localTypes
+        ? data.filter(file => localTypes.has(file.type) ||
+            (file.type !== "dir" && !!file.extension_type && localTypes.has(file.extension_type)))
+        : data,
       cursor: response.cursor ?? undefined,
       has_more: response.has_more,
       response_at: response.response_at,

@@ -1,7 +1,8 @@
+import { assertPrivateFile } from "./private-file.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +57,7 @@ for (const [name, mime, size, prefix] of fixtures) test(`reference endpoint → 
     } });
     assert.equal(file.file_name, name); assert.equal(file.mime_type, mime);
     assert.equal(file.resolved_version, "pinned-etag");
-    assert.equal((await stat(file.local_path)).mode & 0o777, 0o600);
+    await assertPrivateFile(file.local_path);
     assert.deepEqual(await digest(createReadStream(file.local_path)), original);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
