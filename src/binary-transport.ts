@@ -109,6 +109,7 @@ export function validateSourceUrl(value: string, trustedHosts: readonly string[]
 export async function fetchBinarySource(
   value: string, trustedHosts: readonly string[], signal: AbortSignal, fetcher: typeof fetch = fetch,
   checkDns: (host: string) => Promise<void> = assertPublicDns,
+  byteRange?: { start: number; end: number },
 ): Promise<Response> {
   let url = validateSourceUrl(value, trustedHosts);
   for (let redirects = 0; redirects <= 3; redirects++) {
@@ -124,7 +125,10 @@ export async function fetchBinarySource(
     let response: Response;
     try {
       response = await fetcher(url.href, {
-        redirect: "manual", signal, headers: { accept: "application/octet-stream", "accept-encoding": "identity" },
+        redirect: "manual", signal, headers: {
+          accept: "application/octet-stream", "accept-encoding": "identity",
+          ...(byteRange ? { range: `bytes=${byteRange.start}-${byteRange.end}` } : {}),
+        },
       });
     } catch (error) { throw new BinaryTransferError("Binary source request failed or timed out.", signal.aborted ? "TRANSFER_TIMEOUT" : classifyBinaryFailure(error)); }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
@@ -136,7 +140,7 @@ export async function fetchBinarySource(
       url = validateSourceUrl(target.href, trustedHosts);
       continue;
     }
-    if (response.status !== 200 || !response.body || (response.headers.get("content-encoding") ?? "identity") !== "identity") {
+    if ((response.status !== 200 && !(byteRange && response.status === 206)) || !response.body || (response.headers.get("content-encoding") ?? "identity") !== "identity") {
       await response.body?.cancel();
       if (response.status === 401) throw new BinaryTransferError("Source download authorization failed. Reselect the file through the host adapter.", "SOURCE_AUTHENTICATION_FAILED");
       if (response.status === 403) throw new BinaryTransferError("Source download access was denied; the URL may be unauthorized or expired. Reselect the file through the host adapter.", "SOURCE_ACCESS_DENIED");

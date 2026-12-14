@@ -8,6 +8,7 @@ import {
   operationalResult,
 } from "./operational-logging.js";
 import type { TokenProvider } from "./token-store.js";
+import type { ByteRange } from "./byte-range.js";
 
 export type QueryValue = string | number | boolean | readonly (string | number)[] | undefined;
 
@@ -401,7 +402,7 @@ export class KDriveClient {
     return { file: before, versionId: before.etag };
   }
 
-  async downloadVersionStream(driveId: number, fileId: number, versionId: number | string, signal: AbortSignal): Promise<Response> {
+  async downloadVersionStream(driveId: number, fileId: number, versionId: number | string, signal: AbortSignal, range?: ByteRange): Promise<Response> {
     const pinnedMetadata = async () => {
       try { return await this.getFile(driveId, fileId, signal); }
       catch (error) {
@@ -417,7 +418,7 @@ export class KDriveClient {
       if (!versionId || before.etag !== versionId || before.type === "dir") {
         throw new BinaryTransferError("The exported file version has changed or is unavailable. Export it again.", "VERSION_CHANGED");
       }
-      const upstream = await this.fetchBinaryDownload(`/2/drive/${driveId}/files/${fileId}/download`, signal);
+      const upstream = await this.fetchBinaryDownload(`/2/drive/${driveId}/files/${fileId}/download`, signal, range);
       const reader = upstream.body!.getReader();
       return new Response(new ReadableStream<Uint8Array>({
         async pull(controller) {
@@ -433,15 +434,18 @@ export class KDriveClient {
           } catch (error) { await reader.cancel().catch(() => undefined); controller.error(error); }
         },
         async cancel() { await reader.cancel(); },
-      }), { headers: upstream.headers });
+      }), { status: upstream.status, headers: upstream.headers });
     }
-    return this.fetchBinaryDownload(`/2/drive/${driveId}/files/${fileId}/versions/${versionId}/download`, signal);
+    return this.fetchBinaryDownload(`/2/drive/${driveId}/files/${fileId}/versions/${versionId}/download`, signal, range);
   }
 
-  private async fetchBinaryDownload(path: string, signal: AbortSignal): Promise<Response> {
+  private async fetchBinaryDownload(path: string, signal: AbortSignal, range?: ByteRange): Promise<Response> {
     const url = this.buildUrl(path);
     const token = await this.tokenProvider.getAccessToken();
-    const response = await this.fetchImpl(url, { headers: { authorization: `Bearer ${token}`, accept: "*/*" }, redirect: "manual", signal });
+    const response = await this.fetchImpl(url, { headers: {
+      authorization: `Bearer ${token}`, accept: "*/*", "accept-encoding": "identity",
+      ...(range ? { range: `bytes=${range.start}-${range.end}` } : {}),
+    }, redirect: "manual", signal });
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       await response.body?.cancel();
       const target = new URL(response.headers.get("location") ?? "", url);
@@ -450,9 +454,10 @@ export class KDriveClient {
         && !target.hostname.endsWith(".download.kdrive.infomaniakusercontent.com")) {
         throw new BinaryTransferError("Unexpected kDrive binary download destination.");
       }
-      return fetchBinarySource(target.href, [target.hostname], signal, this.fetchImpl);
+      return fetchBinarySource(target.href, [target.hostname], signal, this.fetchImpl, undefined, range);
     }
-    if (response.status !== 200 || !response.body) {
+    if ((response.status !== 200 && !(range && response.status === 206)) || !response.body
+      || (response.headers.get("content-encoding") ?? "identity") !== "identity") {
       await response.body?.cancel();
       if (response.status === 404 || response.status === 410) throw new BinaryTransferError("The pinned kDrive version is unavailable.", "VERSION_CHANGED");
       throw new KDriveApiError("Binary download upstream unavailable.", response.status);

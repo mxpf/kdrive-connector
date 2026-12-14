@@ -3,6 +3,7 @@ import { BINARY_MAX_BYTES, BINARY_TIMEOUT_MS, EXPORT_TTL_MS, BinaryTransferError
 import { binaryErrorCode, binaryTrace } from "./binary-diagnostics.js";
 import type { KDriveClient, KDriveFile } from "./kdrive-client.js";
 import { assertExportPayload, signKDrivePayload, verifyKDrivePayload } from "./operation-token.js";
+import { parseByteRange } from "./byte-range.js";
 
 export async function createBinaryExport(secret: string, origin: string, subject: string, driveId: number,
   file: KDriveFile, versionId: number | string, digest: { size_bytes: number; sha256: string; trace_id?: string }, now = Date.now()): Promise<BinaryExportReference> {
@@ -41,7 +42,24 @@ export async function serveBinaryExport(request: Request, token: string, config:
     headers.set("content-disposition", `attachment; filename="download"; filename*=UTF-8''${encodeURIComponent(payload.fileName).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16)}`)}`);
     headers.set("content-length", String(payload.size));
     headers.set("etag", `"sha256-${payload.sha256}"`);
-    headers.set("accept-ranges", "none");
+    headers.set("accept-ranges", "bytes");
+    // Range applies to GET only. A stale If-Range validator requests the full file.
+    const rangeHeader = request.headers.get("range");
+    const ifRange = request.headers.get("if-range");
+    const range = request.method === "GET" && rangeHeader && (!ifRange || ifRange === headers.get("etag"))
+      ? parseByteRange(rangeHeader, payload.size) : undefined;
+    if (range === null) {
+      headers.set("content-range", `bytes */${payload.size}`);
+      headers.set("content-length", "0");
+      trace.complete(false, "RANGE_NOT_SATISFIABLE");
+      return new Response(null, { status: 416, headers });
+    }
+    const responseSize = range ? range.end - range.start + 1 : payload.size;
+    const status = range ? 206 : 200;
+    if (range) {
+      headers.set("content-range", `bytes ${range.start}-${range.end}/${payload.size}`);
+      headers.set("content-length", String(responseSize));
+    }
     if (request.method === "HEAD") { trace.complete(true); return new Response(null, { headers }); }
     const controller = new AbortController();
     const deadline = setTimeout(() => controller.abort(), BINARY_TIMEOUT_MS);
@@ -51,13 +69,26 @@ export async function serveBinaryExport(request: Request, token: string, config:
     const cleanup = () => { clearTimeout(deadline); request.signal.removeEventListener("abort", abort); };
     let upstream: Response;
     trace.progress("download");
-    try { upstream = await config.client.downloadVersionStream(payload.driveId, payload.fileId, payload.versionId, controller.signal); }
+    try { upstream = await config.client.downloadVersionStream(payload.driveId, payload.fileId, payload.versionId, controller.signal, range); }
     catch (error) { cleanup(); throw error; }
-    if (!upstream.body) { cleanup(); throw new Error("Missing binary body"); }
+    const partial = upstream.status === 206;
+    const expectedRange = range ? `bytes ${range.start}-${range.end}/${payload.size}` : null;
+    const upstreamSize = partial ? responseSize : payload.size;
+    const upstreamLength = upstream.headers.get("content-length");
+    if (!upstream.body || (upstream.status !== 200 && !partial)
+      || (upstream.headers.get("content-encoding") ?? "identity") !== "identity"
+      || (partial && (!range || upstream.headers.get("content-range") !== expectedRange))
+      || (upstreamLength !== null && upstreamLength !== String(upstreamSize))) {
+      cleanup(); controller.abort(); await upstream.body?.cancel();
+      throw new BinaryTransferError("Invalid pinned binary response metadata", "INTEGRITY_MISMATCH");
+    }
     const reader = upstream.body.getReader();
     let size = 0;
     let pending: Uint8Array | undefined;
-    const hash = createHash("sha256");
+    // Partial bytes cannot be compared to a whole-file digest. Native ranges
+    // retain provider version checks and exact range/length validation. Complete
+    // upstream reads still verify the signed SHA-256, including Range fallbacks.
+    const hash = !partial || responseSize === payload.size ? createHash("sha256") : undefined;
     const body = new ReadableStream<Uint8Array>({
       async pull(output) {
         try {
@@ -66,18 +97,25 @@ export async function serveBinaryExport(request: Request, token: string, config:
           const { done, value } = await reader.read();
           controller.signal.throwIfAborted();
           if (done) {
-            if (size !== payload.size || hash.digest("hex") !== payload.sha256) throw new BinaryTransferError("Binary integrity failure", "INTEGRITY_MISMATCH");
+            if (size !== upstreamSize || (hash && hash.digest("hex") !== payload.sha256)) throw new BinaryTransferError("Binary integrity failure", "INTEGRITY_MISMATCH");
             if (pending) output.enqueue(pending);
             trace.progress("download", size); trace.complete(true);
             cleanup(); reader.releaseLock(); output.close(); return;
           }
+          const offset = size;
           size += value.byteLength;
-          if (size > payload.size) throw new BinaryTransferError("Binary size exceeded", "INTEGRITY_MISMATCH");
-          hash.update(value);
-          // Withhold the final chunk until the digest is verified, so a consumer
-          // cannot receive Content-Length bytes before discovering corruption.
+          if (size > upstreamSize) throw new BinaryTransferError("Binary size exceeded", "INTEGRITY_MISMATCH");
+          hash?.update(value);
+          // When the origin ignores Range, hash the full pinned stream and
+          // select the requested bytes without storing the complete file.
+          const selected = range && !partial
+            ? value.subarray(Math.max(0, range.start - offset), Math.max(0, Math.min(value.length, range.end - offset + 1)))
+            : value;
+          if (!selected.length) continue;
+          // Withhold the final selected chunk until EOF validates version and
+          // length, plus SHA-256 when reading the complete upstream file.
           const previous = pending;
-          pending = value;
+          pending = selected;
           if (previous) { output.enqueue(previous); return; }
           }
         } catch (error) {
@@ -101,7 +139,7 @@ export async function serveBinaryExport(request: Request, token: string, config:
       try { await empty.read(); } finally { empty.releaseLock(); }
       return new Response(new Uint8Array(), { headers });
     }
-    return new Response(FixedLength ? body.pipeThrough(new FixedLength(payload.size)) : body, { headers });
+    return new Response(FixedLength ? body.pipeThrough(new FixedLength(responseSize)) : body, { status, headers });
   } catch (error) {
     const code = !validReference ? "REFERENCE_INVALID_OR_EXPIRED" : binaryErrorCode(error);
     // Upstream auth errors are not a challenge to reauthenticate this bearer link.
@@ -112,10 +150,12 @@ export async function serveBinaryExport(request: Request, token: string, config:
     headers.delete("content-length");
     headers.delete("content-disposition");
     headers.delete("etag");
+    headers.delete("content-range");
+    headers.delete("accept-ranges");
     headers.set("content-type", "text/plain; charset=utf-8");
     const message = status === 410 || status === 409
       ? "This binary reference is invalid, expired, or its pinned version is unavailable. Call kdrive_export_file for a fresh reference and compare resolved_version before continuing."
       : "The upstream binary download failed or timed out. This does not establish that the reference expired. Retry while valid, or request a fresh reference and compare resolved_version.";
-    return new Response(`${code}: ${message} Trace: ${trace.traceId}`, { status, headers });
+    return new Response(request.method === "HEAD" ? null : `${code}: ${message} Trace: ${trace.traceId}`, { status, headers });
   }
 }

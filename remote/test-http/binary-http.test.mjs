@@ -27,7 +27,14 @@ test('real workerd HTTP preserves signed PDF lengths and complete bytes', async 
             { size_bytes: fixture.bytes.length, sha256: fixture.sha256 }));
           return serveBinaryExport(request, url.pathname.slice(8), {
             secret, subject: 'owner', driveId: 42,
-            client: { downloadVersionStream: async () => new Response(new Uint8Array(fixture.bytes)) }
+            client: { downloadVersionStream: async (_drive, _file, _version, _signal, range) => {
+              const bytes = new Uint8Array(fixture.bytes);
+              if (range && url.searchParams.get('native') === '1') return new Response(bytes.slice(range.start, range.end + 1), {
+                status: 206, headers: { 'content-range': 'bytes ' + range.start + '-' + range.end + '/' + bytes.length,
+                  'content-length': String(range.end - range.start + 1) }
+              });
+              return new Response(bytes);
+            } }
           });
         }};`,
       resolveDir: fileURLToPath(new URL('../../', import.meta.url)),
@@ -51,6 +58,26 @@ test('real workerd HTTP preserves signed PDF lengths and complete bytes', async 
       const head = await fetch(url, { method: 'HEAD' });
       assert.equal(head.headers.get('content-length'), String(bytes.length));
       assert.equal((await head.arrayBuffer()).byteLength, 0);
+      for (const native of [0, 1]) {
+        const rangedUrl = url + `&native=${native}`;
+        for (const range of ['bytes=0-31', 'bytes=-32', 'bytes=32-63']) {
+          const partial = await fetch(rangedUrl, { headers: { range } });
+          const start = range === 'bytes=-32' ? bytes.length - 32 : range === 'bytes=0-31' ? 0 : 32;
+          assert.equal(partial.status, 206);
+          assert.equal(partial.headers.get('content-length'), '32');
+          assert.equal(partial.headers.get('content-range'), `bytes ${start}-${start + 31}/${bytes.length}`);
+          assert.equal(partial.headers.get('accept-ranges'), 'bytes');
+          assert.deepEqual(Buffer.from(await partial.arrayBuffer()), bytes.subarray(start, start + 32));
+        }
+        const invalid = await fetch(rangedUrl, { headers: { range: `bytes=${bytes.length}-` } });
+        assert.equal(invalid.status, 416);
+        assert.equal(invalid.headers.get('content-range'), `bytes */${bytes.length}`);
+        assert.equal((await invalid.arrayBuffer()).byteLength, 0);
+        const rangedHead = await fetch(rangedUrl, { method: 'HEAD', headers: { range: 'bytes=0-31' } });
+        assert.equal(rangedHead.status, 200);
+        assert.equal(rangedHead.headers.get('content-length'), String(bytes.length));
+        assert.equal((await rangedHead.arrayBuffer()).byteLength, 0);
+      }
     }
   } finally { await mf.dispose(); }
 });
