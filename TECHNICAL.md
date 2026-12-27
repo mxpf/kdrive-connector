@@ -339,6 +339,7 @@ For binary files, use **native file reference first, signed HTTPS fallback, inli
 | --- | --- | --- |
 | kDrive → another tool | `kdrive_export_file(path)` | Pinned-version raw HTTPS download plus MCP `resource_link` |
 | ChatGPT attachment/generated file → kDrive | `kdrive_upload_file_ref(path, file_ref)` | Host-supplied `{file_id, download_url, mime_type?, file_name?}` |
+| File on disk in a host without native file objects (Claude) → kDrive | `kdrive_create_upload(path, size, sha256)`, then one HTTP `PUT` of the raw bytes to the returned `upload_url` | Single-use, ten-minute slot pinned to path, size and SHA-256 |
 | HTTPS asset → kDrive | `kdrive_upload_from_url(path, source_url, expected_size?, expected_sha256?)` | Server-side chunked transfer |
 
 Export returns `file_name`, `mime_type`, `size_bytes`, `sha256`, `resolved_version`, `expires_at`, and `download_url`. Unlike `openUrl`, the five-minute download URL serves actual bytes without a browser login. It is a private bearer capability: give it only to the intended downstream tool. The connector does not mint an OpenAI file ID; hosts may materialize the MCP resource link, otherwise pass the HTTPS URL to a URL-capable consumer. A tool that accepts only its own proprietary asset IDs still needs that tool's ingestion step.

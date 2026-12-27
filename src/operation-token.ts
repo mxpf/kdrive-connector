@@ -59,7 +59,25 @@ export interface ExportTokenPayload {
   expiresAt: number;
 }
 
-export type KDriveSignedPayload = OperationTokenPayload | RestoreTokenPayload | OpenTokenPayload | ExportTokenPayload;
+// A single-use capability to PUT one file whose exact size and SHA-256 are
+// already known, into one existing folder, under one name.
+export interface UploadTokenPayload {
+  traceId?: string;
+  v: 1;
+  type: "upload";
+  jti: string;
+  driveId: number;
+  directoryId: number;
+  path: string;
+  subject: string;
+  fileName: string;
+  size: number;
+  sha256: string;
+  issuedAt: number;
+  expiresAt: number;
+}
+
+export type KDriveSignedPayload = OperationTokenPayload | RestoreTokenPayload | OpenTokenPayload | ExportTokenPayload | UploadTokenPayload;
 
 export interface OperationNonceStore {
   issue(jti: string, expiresAt: number): Promise<void> | void;
@@ -125,7 +143,7 @@ function assertBasePayload(value: unknown): asserts value is KDriveSignedPayload
   if (!value || typeof value !== "object") throw new Error("Invalid signed token payload.");
   const payload = value as Partial<KDriveSignedPayload>;
   if (payload.v !== TOKEN_VERSION) throw new Error("Unsupported signed token version.");
-  if (payload.type !== "operation" && payload.type !== "restore" && payload.type !== "open" && payload.type !== "export") {
+  if (payload.type !== "operation" && payload.type !== "restore" && payload.type !== "open" && payload.type !== "export" && payload.type !== "upload") {
     throw new Error("Invalid signed token type.");
   }
   assertSafePositiveInteger(payload.driveId, "drive ID");
@@ -275,5 +293,19 @@ export function assertExportPayload(payload: KDriveSignedPayload): asserts paylo
   if (!Number.isSafeInteger(payload.size) || payload.size < 0 || !/^[a-f0-9]{64}$/.test(payload.sha256)
     || !payload.subject || !payload.fileName || !payload.mimeType || payload.expiresAt - payload.issuedAt > 300_000) {
     throw new Error("Invalid binary export link.");
+  }
+}
+
+export const UPLOAD_SLOT_TTL_MS = 10 * 60_000;
+
+export function assertUploadPayload(payload: KDriveSignedPayload): asserts payload is UploadTokenPayload {
+  if (payload.type !== "upload") throw new Error("Invalid binary upload slot.");
+  if (payload.traceId !== undefined && !/^[0-9a-f-]{36}$/.test(payload.traceId)) throw new Error("Invalid trace ID.");
+  assertSafePositiveInteger(payload.directoryId, "destination folder ID");
+  if (!payload.jti || typeof payload.jti !== "string" || !Number.isSafeInteger(payload.size) || payload.size <= 0
+    || typeof payload.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(payload.sha256)
+    || !payload.subject || typeof payload.subject !== "string" || !payload.fileName || typeof payload.fileName !== "string"
+    || !payload.path || typeof payload.path !== "string" || payload.expiresAt - payload.issuedAt > UPLOAD_SLOT_TTL_MS) {
+    throw new Error("Invalid binary upload slot.");
   }
 }

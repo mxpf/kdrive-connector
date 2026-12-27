@@ -46,3 +46,45 @@ it.each([0, 1, 131072])("fixed-length stream preserves integrity and zero-byte h
     else expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   }
 });
+
+it("upload route takes one PUT without OAuth, through the real nonce store, and is single-use", async () => {
+  const { createBinaryUploadSlot } = await import("../../src/binary-upload-slot");
+  const bytes = new TextEncoder().encode("synthetic bytes from a shell");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const nonces = env.KDRIVE_OPERATION_NONCES.getByName(`${env.ALLOWED_GITHUB_LOGIN.toLowerCase()}:42`);
+  const slot = await createBinaryUploadSlot(secret, "https://local.test", env.ALLOWED_GITHUB_LOGIN, 42,
+    { directoryId: 7, path: "/Private/synthetic.bin", fileName: "synthetic.bin" }, { size_bytes: bytes.length, sha256 },
+    { issue: (jti, expiresAt) => nonces.issue(jti, expiresAt) });
+  const sent: Uint8Array[] = [];
+  const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    expect(new Headers(init?.headers).get("authorization")).toMatch(/^Bearer /);
+    if (url.pathname === "/3/drive/42/upload/session/start") {
+      expect(JSON.parse(String(init?.body))).toMatchObject({ directory_id: 7, file_name: "synthetic.bin", conflict: "error", total_size: bytes.length });
+      return Response.json({ result: "success", data: { token: "route-session", upload_url: "https://api.infomaniak.com/" } });
+    }
+    if (url.pathname === "/3/drive/42/upload/session/route-session/chunk") { sent.push(new Uint8Array(init!.body as Uint8Array)); return Response.json({ result: "success", data: { status: "ok" } }); }
+    if (url.pathname === "/3/drive/42/upload/session/route-session/finish") {
+      return Response.json({ result: "success", data: { result: true, file: { id: 99, name: "synthetic.bin", type: "file", etag: "v1", size: bytes.length, path: "/Private/synthetic.bin" } } });
+    }
+    throw new Error(`unexpected provider request ${url.pathname}`);
+  });
+  try {
+    const wrong = await SELF.fetch(slot.upload_url);
+    expect(wrong.status).toBe(405);
+    expect(wrong.headers.get("allow")).toBe("PUT");
+    const response = await SELF.fetch(slot.upload_url, { method: "PUT", body: bytes, headers: { "content-type": "application/octet-stream" } });
+    expect(response.status).toBe(201);
+    expect(response.headers.get("www-authenticate")).toBeNull();
+    const body = await response.json() as Record<string, unknown>;
+    expect(body).toMatchObject({ status: "uploaded", path: "/Private/synthetic.bin", size_bytes: bytes.length, sha256, resolved_version: "v1" });
+    expect(String(body.openUrl)).toMatch(/\/open\//);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toEqual(bytes);
+    const again = await SELF.fetch(slot.upload_url, { method: "PUT", body: bytes });
+    expect(again.status).toBe(409);
+    expect(upstream).toHaveBeenCalledTimes(3);
+    const garbage = await SELF.fetch("https://local.test/upload/not-a-token", { method: "PUT", body: bytes });
+    expect(garbage.status).toBe(410);
+  } finally { upstream.mockRestore(); }
+});

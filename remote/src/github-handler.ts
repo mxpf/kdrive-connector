@@ -7,9 +7,10 @@ import {
 	redirectToGithub,
 	type Props,
 } from "./utils";
-import { assertOpenPayload, verifyKDrivePayload } from "../../src/operation-token.js";
+import { assertOpenPayload, createOpenPayload, signKDrivePayload, verifyKDrivePayload } from "../../src/operation-token.js";
 import { logOperationalError, logOperationalInfo } from "../../src/operational-logging.js";
 import { serveBinaryExport } from "../../src/binary-export.js";
+import { serveBinaryUploadSlot } from "../../src/binary-upload-slot.js";
 import { KDriveClient } from "../../src/kdrive-client.js";
 import {
 	addApprovedClient,
@@ -35,7 +36,9 @@ app.use("*", async (c, next) => {
 			? "oauth_callback"
 			: pathname.startsWith("/open/")
 				? "open_link"
-				: "default_handler";
+				: pathname.startsWith("/upload/")
+					? "binary_upload_slot"
+					: "default_handler";
 	logOperationalInfo({
 		event: "kdrive.http.completed",
 		operation,
@@ -54,6 +57,24 @@ app.all("/binary/:token", async (c) => {
 	return serveBinaryExport(c.req.raw, c.req.param("token"), {
 		secret: c.env.KDRIVE_OPERATION_SECRET, subject: c.env.ALLOWED_GITHUB_LOGIN,
 		driveId: Number(c.env.KDRIVE_DRIVE_ID), maxBytes: Number(c.env.KDRIVE_MAX_BINARY_BYTES), client,
+	});
+});
+
+app.all("/upload/:token", async (c) => {
+	const driveId = Number(c.env.KDRIVE_DRIVE_ID);
+	const client = new KDriveClient({
+		apiBaseUrl: "https://api.infomaniak.com", authorizeUrl: "", tokenUrl: "", redirectUri: "",
+		oauthScope: "drive", tokenFile: "", maxReadBytes: 0, maxUploadBytes: 0,
+	}, { getAccessToken: async () => c.env.KDRIVE_ACCESS_TOKEN });
+	// The same owner-and-drive nonce store that issued the slot in the MCP session.
+	const nonces = c.env.KDRIVE_OPERATION_NONCES.getByName(`${c.env.ALLOWED_GITHUB_LOGIN.toLowerCase()}:${driveId}`);
+	const origin = new URL(c.env.KDRIVE_CONNECTOR_BASE_URL).origin;
+	return serveBinaryUploadSlot(c.req.raw, c.req.param("token"), {
+		secret: c.env.KDRIVE_OPERATION_SECRET, subject: c.env.ALLOWED_GITHUB_LOGIN, driveId,
+		maxBytes: Number(c.env.KDRIVE_MAX_BINARY_BYTES), client,
+		nonceStore: { consume: (jti, now) => nonces.consume(jti, now) },
+		buildOpenUrl: async (file) => `${origin}/open/${await signKDrivePayload(c.env.KDRIVE_OPERATION_SECRET,
+			createOpenPayload({ driveId, fileId: file.id, path: file.path ?? `/${file.name}` }, 24 * 60 * 60 * 1000))}`,
 	});
 });
 

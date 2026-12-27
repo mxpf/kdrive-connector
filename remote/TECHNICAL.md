@@ -164,7 +164,8 @@ new binding or plan change is required. Refresh the ChatGPT tool catalog after
 deployment so the polling tool is available. Check
 `pdf_ocr_jobs=true` and `limits.pdf_ocr_job` in connection diagnostics.
 
-The remote server includes `kdrive_export_file`, `kdrive_upload_file_ref`, and
+The remote server includes `kdrive_export_file`, `kdrive_upload_file_ref`,
+`kdrive_create_upload` (with its `PUT /upload/:token` endpoint), and
 `kdrive_upload_from_url`. The `/binary/:token` endpoint serves raw, version-pinned
 bytes via a five-minute signed bearer link; `/open/:token` remains a human-facing
 kDrive navigation link. No new storage binding is required.

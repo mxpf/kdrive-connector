@@ -7,6 +7,7 @@ import type { AppConfig } from "../../src/config.js";
 import { KDriveClient } from "../../src/kdrive-client.js";
 import { KDRIVE_SERVER_INSTRUCTIONS } from "../../src/kdrive-instructions.js";
 import { createBinaryExport } from "../../src/binary-export.js";
+import { createBinaryUploadSlot } from "../../src/binary-upload-slot.js";
 import { createOpenPayload, signKDrivePayload } from "../../src/operation-token.js";
 import { GitHubHandler } from "./github-handler";
 import { registerKDriveTools } from "./kdrive-tools";
@@ -108,6 +109,7 @@ export class KDriveMCP extends DurableObject<Env> {
 			maxBinaryBytes: positiveInteger(this.env.KDRIVE_MAX_BINARY_BYTES, "KDRIVE_MAX_BINARY_BYTES"),
 			binarySourceHosts,
 			buildBinaryExport: (file, versionId, digest) => createBinaryExport(this.env.KDRIVE_OPERATION_SECRET, connectorBaseUrl, subject, driveId, file, versionId, digest),
+			buildBinaryUpload: (target, expected) => createBinaryUploadSlot(this.env.KDRIVE_OPERATION_SECRET, connectorBaseUrl, subject, driveId, target, expected, nonceStore),
 			nonceStore,
 			buildOpenUrl: async (file) => {
 				const payload = createOpenPayload({

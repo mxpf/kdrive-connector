@@ -29,6 +29,43 @@ No source ref, URL credentials, or source bytes are persisted by the connector. 
 
 Length must be known from Content-Length or `expected_size`; compressed HTTP source bodies and partial HTTP responses are rejected. `expected_sha256` is 64 hexadecimal characters, without an algorithm prefix. No replacement response or alternate file is fetched on failure. The URL's single response is the input snapshot; callers needing identity with a prior artifact should provide its size and SHA-256.
 
+### Upload slot (hosts without native file objects)
+
+`kdrive_upload_file_ref` depends on the host turning a file selection into a
+`{file_id, download_url}` object. ChatGPT does; Claude does not, so there every
+binary upload failed: the file-reference tool got a string, and the model's own
+files are not on an approved download host. Found on 27 December 2026, when a
+Claude chat could file text in kDrive but not two font files.
+
+`kdrive_create_upload(path, size, sha256)` is the path for those hosts. It checks
+the name, resolves the existing destination folder, and returns a single-use
+`upload_url`. The model's shell then sends the raw bytes in one request:
+`curl --fail-with-body -T FILE -H "Content-Type: application/octet-stream" UPLOAD_URL`.
+`PUT /upload/:token` streams the request body into the same `conflict=error`
+chunked session as every other binary upload, and answers with JSON: `201` and
+the saved file's path, size, SHA-256 and Open in kDrive link, or an error with
+`binary_error_code`, `stage` and `trace_id`.
+
+The slot is a signed token of type `upload`. It binds the owner, drive,
+destination folder ID, file name, exact byte length, SHA-256 and a ten-minute
+expiry, and carries a nonce held in the owner-and-drive nonce store. So:
+
+- It writes nothing by itself. The tool is not read-only, so the host asks the
+  user to approve it like any write; the `PUT` happens outside MCP approval.
+- Possessing the URL allows uploading only the exact file that was approved. A
+  different length is refused before any provider request, and a different
+  digest is refused before the file is finalized.
+- It starts at most one upload. The nonce is consumed before the first provider
+  request; a wrong method, Content-Length or missing body is refused without
+  spending it. After a failed upload the slot is spent: check the destination,
+  then reserve another.
+- It never overwrites, never creates the folder, and returns no provider
+  credentials or provider error text.
+
+Limits are the binary limits: 100 MiB by default and the two-minute deadline.
+The stdio server registers the tool and answers with an unsupported-endpoint
+error, as it does for export.
+
 ## Export
 
 Resolve the exact file ID and capture its current ETag/size, checking metadata again before accepting it. Version history is not a current-version locator: the reported PDF returned an empty history despite stable, readable current bytes. New exports therefore use the current ETag as `resolved_version`, not a guessed historical version ID. Both the initial hash read and later handoff check that ETag before and after streaming the current file by ID. The signed link binds the owner, drive, file ID, ETag, name, MIME, byte length, SHA-256 and five-minute expiry; it contains no provider access token. The handoff additionally verifies the signed digest and length, withholding the final chunk until validation completes. No path is re-resolved and no changed content is accepted as a complete download.
