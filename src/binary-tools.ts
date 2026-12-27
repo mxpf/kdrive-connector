@@ -8,6 +8,7 @@ import { validateName } from "./safety.js";
 import { binaryErrorCode, binaryTrace } from "./binary-diagnostics.js";
 import { BinaryDigestCache, assertVerifiedDigest, withinDigestCacheDeadline, type BinaryDigestStore, type Digest } from "./binary-digest-cache.js";
 import { DEFAULT_BINARY_SOURCE_HOSTS } from "./binary-source-hosts.js";
+import type { BinaryUploadSlot } from "./binary-upload-slot.js";
 export { DEFAULT_BINARY_SOURCE_HOSTS } from "./binary-source-hosts.js";
 
 export interface BinaryToolConfig {
@@ -18,6 +19,8 @@ export interface BinaryToolConfig {
   maxBinaryBytes?: number;
   binarySourceHosts?: readonly string[];
   buildBinaryExport?: (file: KDriveFile, versionId: number | string, digest: { size_bytes: number; sha256: string; trace_id?: string }) => Promise<BinaryExportReference>;
+  // Remote only: mints a single-use HTTPS PUT slot (see binary-upload-slot.ts).
+  buildBinaryUpload?: (target: { directoryId: number; path: string; fileName: string }, expected: { size_bytes: number; sha256: string; trace_id?: string }) => Promise<BinaryUploadSlot>;
   buildOpenUrl: (file: KDriveFile) => Promise<string> | string;
 }
 
@@ -136,6 +139,23 @@ export function registerBinaryTools(server: Pick<McpServer, "registerTool">, cli
     _meta: { "openai/fileParams": ["file_ref"] },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
   }, async ({ file_ref, ...input }) => run("kdrive_upload_file_ref", (trace) => upload({ ...input, source_url: file_ref.download_url }, trace)));
+  server.registerTool("kdrive_create_upload", {
+    title: "Reserve a one-time kDrive upload",
+    description: "Binary upload for hosts that cannot supply a native file object, such as Claude: use this when you have the file on disk in a shell that can make HTTPS requests. Reserves a single-use slot for one file the user asked to save; nothing is written yet. Supply the exact destination path, byte size and SHA-256 of the file. Then send the raw bytes in one HTTP PUT to upload_url, for example: curl --fail-with-body -T FILE -H \"Content-Type: application/octet-stream\" UPLOAD_URL. The PUT's JSON response reports the saved file; a mismatched size or digest is rejected before the file is finalized. Never paste file bytes or base64 into a tool call. Upload within ten minutes. The destination folder must exist; an existing file is never overwritten. upload_url is a private capability: never show or store it.",
+    inputSchema: { path, size: z.number().int().positive().max(maxBytes).describe("Exact byte length of the file."), sha256: z.string().regex(/^[a-fA-F0-9]{64}$/).describe("SHA-256 of the file, as 64 hexadecimal characters.") },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+  }, async (input) => run("kdrive_create_upload", async (trace) => {
+    if (!config.buildBinaryUpload) throw new BinaryTransferError("Upload slots require the HTTPS remote connector; this stdio server has no public upload endpoint.");
+    const signal = AbortSignal.timeout(BINARY_TIMEOUT_MS);
+    const destination = splitKDrivePath(input.path);
+    const fileName = validateName(destination.name);
+    const parent = await client.resolvePath(config.driveId, destination.parentPath, signal);
+    if (parent.type !== "dir") throw new BinaryTransferError("Binary upload destination must be an existing folder.");
+    trace.progress("reference", input.size);
+    return { status: "upload_slot_ready", ...await config.buildBinaryUpload(
+      { directoryId: parent.id, path: `${destination.parentPath === "/" ? "" : destination.parentPath}/${fileName}`, fileName },
+      { size_bytes: input.size, sha256: input.sha256.toLowerCase(), trace_id: trace.traceId }) };
+  }));
   server.registerTool("kdrive_upload_from_url", {
     title: "Upload a binary HTTPS asset to kDrive",
     description: "Fallback when no native host file reference is available. Streams the exact source response from an administrator-approved HTTPS download host to a conflict-safe kDrive upload. Supply expected_size and expected_sha256 when available; mismatch cancels before finalization. Requires a known size (Content-Length or expected_size). Never substitutes another file or overwrites a destination.",

@@ -31,7 +31,7 @@ it("repeated discovery uses JSON, one initialization each, and no session SQL/KV
       },
     });
     await client.connect(transport, { timeout: 3000 });
-    for (let i = 0; i < 3; i++) expect((await client.listTools()).tools.length).toBe(18);
+    for (let i = 0; i < 3; i++) expect((await client.listTools()).tools.length).toBe(19);
     expect(initializations).toBe(1); expect(id).toBeTruthy();
     const stub = env.MCP_OBJECT.getByName(`json:${props.login}:${id}`);
     const storage = await runInDurableObject(stub, async (_instance, state) => ({
