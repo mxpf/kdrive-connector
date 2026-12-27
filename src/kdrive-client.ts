@@ -87,6 +87,17 @@ export interface TextDownloadResult extends DownloadResult {
   textSource: "raw" | "converted";
 }
 
+// Where an upload session may send chunks and credentials. The API hosts are
+// exact. kDrive also names numbered upload nodes, and moves sessions between
+// them: "1-14-v3-12" on 2026-10, "1-14-v3-13" on 2026-12-27, when every binary
+// upload began to fail on the exact match. Only that numbered family, directly
+// under upload.kdrive.infomaniak.com, is accepted: no other label, no deeper
+// subdomain, no look-alike suffix.
+const KDRIVE_UPLOAD_NODE = /^\d{1,3}-\d{1,3}-v\d{1,2}-\d{1,3}\.upload\.kdrive\.infomaniak\.com$/;
+export function isKDriveUploadHost(hostname: string): boolean {
+  return hostname === "api.infomaniak.com" || hostname === "api.kdrive.infomaniak.com" || KDRIVE_UPLOAD_NODE.test(hostname);
+}
+
 export function normalizeKDrivePath(path: string): string {
   const trimmed = path.trim();
   if (!trimmed) throw new Error("A kDrive path is required.");
@@ -492,7 +503,7 @@ export class KDriveClient {
       try { uploadUrl = new URL(session.upload_url); }
       catch { throw new BinaryTransferError("kDrive returned a missing or non-absolute upload URL. No chunks were sent."); }
       if (uploadUrl.protocol !== "https:" || uploadUrl.username || uploadUrl.password || uploadUrl.port
-        || !["api.infomaniak.com", "api.kdrive.infomaniak.com", "1-14-v3-12.upload.kdrive.infomaniak.com"].includes(uploadUrl.hostname)) {
+        || !isKDriveUploadHost(uploadUrl.hostname)) {
         const host = /^[a-z0-9.-]{1,120}\.(?:infomaniak\.com|infomaniakusercontent\.com)$/.test(uploadUrl.hostname) ? ` Rejected hostname: ${uploadUrl.hostname}.` : "";
         throw new BinaryTransferError(`Unexpected kDrive upload destination.${host}`);
       }
