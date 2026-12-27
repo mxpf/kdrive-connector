@@ -29,6 +29,13 @@ No source ref, URL credentials, or source bytes are persisted by the connector. 
 
 Length must be known from Content-Length or `expected_size`; compressed HTTP source bodies and partial HTTP responses are rejected. `expected_sha256` is 64 hexadecimal characters, without an algorithm prefix. No replacement response or alternate file is fetched on failure. The URL's single response is the input snapshot; callers needing identity with a prior artifact should provide its size and SHA-256.
 
+Upload destinations: the API hosts are matched exactly. kDrive's numbered upload
+nodes (`1-14-v3-12.upload.kdrive.infomaniak.com`, then `1-14-v3-13…` from
+27 December 2026) are matched as one family directly under
+`upload.kdrive.infomaniak.com`; see `isKDriveUploadHost`. The earlier exact match
+on a single node made every binary upload fail when kDrive moved to the next.
+Credentials still go nowhere else: no other label, deeper subdomain or suffix.
+
 ### Upload slot (hosts without native file objects)
 
 `kdrive_upload_file_ref` depends on the host turning a file selection into a

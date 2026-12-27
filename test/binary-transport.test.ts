@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { BINARY_CHUNK_BYTES, binaryChunks, fetchBinarySource, hashBinary, isPublicAddress, sourceSize, validateSourceUrl } from "../src/binary-transport.js";
 import { createBinaryExport, serveBinaryExport } from "../src/binary-export.js";
 import { loadConfig } from "../src/config.js";
-import { KDriveClient } from "../src/kdrive-client.js";
+import { KDriveClient, isKDriveUploadHost } from "../src/kdrive-client.js";
 import { generateOperationSecret } from "../src/operation-token.js";
 import { generatedEpub } from "./binary-fixtures.js";
 import { DEFAULT_BINARY_SOURCE_HOSTS } from "../src/binary-tools.js";
@@ -388,4 +388,21 @@ test("upstream failure returns a well-formed 502, not an expired reference or st
   assert.equal(response.headers.get("content-length"), null);
   assert.match(response.headers.get("content-type")!, /text\/plain/);
   assert.doesNotMatch(await response.text(), /private token/);
+});
+
+test("kDrive upload nodes are accepted as a numbered family and nothing else", async () => {
+  for (const host of ["api.infomaniak.com", "api.kdrive.infomaniak.com", "1-14-v3-12.upload.kdrive.infomaniak.com", "1-14-v3-13.upload.kdrive.infomaniak.com", "2-7-v4-101.upload.kdrive.infomaniak.com"]) {
+    assert.equal(isKDriveUploadHost(host), true, host);
+  }
+  for (const host of ["upload.kdrive.infomaniak.com", "evil.upload.kdrive.infomaniak.com", "1-14-v3-13.evil.upload.kdrive.infomaniak.com", "x.1-14-v3-13.upload.kdrive.infomaniak.com",
+    "1-14-v3-13.upload.kdrive.infomaniak.com.evil.example", "1-14-v3-13.upload.kdrive.infomaniak.co", "1-14-v3-13-upload.kdrive.infomaniak.com", "1-14-v3-13.upload.kdrive.infomaniakusercontent.com",
+    "1-14-v3-1234.upload.kdrive.infomaniak.com", "a-14-v3-13.upload.kdrive.infomaniak.com", "1-14-v3-13.upload.kdrive.infomaniak.com.", "kdrive.infomaniak.com", "infomaniak.com", "evil.example", ""]) {
+    assert.equal(isKDriveUploadHost(host), false, host);
+  }
+  const moved = uploadHarness({ uploadUrl: "https://1-14-v3-13.upload.kdrive.infomaniak.com/" });
+  await moved.client.uploadBinary(42, { body: new Response("x").body!, size: 1, fileName: "fixture.bin", directoryId: 7, signal: deadline() });
+  assert.equal(moved.finalized(), 1);
+  const lookalike = uploadHarness({ uploadUrl: "https://evil.upload.kdrive.infomaniak.com/" });
+  await assert.rejects(() => lookalike.client.uploadBinary(42, { body: new Response("x").body!, size: 1, fileName: "fixture.bin", directoryId: 7, signal: deadline() }), /Unexpected kDrive upload destination/);
+  assert.equal(lookalike.chunks.length, 0);
 });
